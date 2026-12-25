@@ -51,9 +51,10 @@ const eye=vm.runInNewContext(source+'\nRinkEye;',ctx);
  assert.match(eye.panel(player),/Statistical estimate · no published fan reviews/);
  assert.match(eye.panel(player),/Fan average pending/);
  assert.match(getEl('eyeCoverage').textContent,/1 players with Eye Test estimates/);
- const view=new Function('window','safe',money.slice(
+ const view=new Function('window','safe','state','get','position','RinkStats',money.slice(
   money.indexOf('function eyeDisplay('),money.indexOf('function status('))+
- '\nreturn {eyeCell,eyeDisplay};')(ctx.window,String);
+ '\nreturn {eyeCell,eyeDisplay};')(ctx.window,String,state,ctx.get,
+    p=>p.pos==='D'?'D':'F',ctx.RinkStats);
  assert.match(view.eyeCell(player.id),/Statistical estimate/);
  assert.match(view.eyeCell(player.id),/no published fan reviews/);
  assert.match(html,/Automated calculations never count as human votes/);
