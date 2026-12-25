@@ -11,38 +11,68 @@ const label = p => p.name + ' (' + p.team + ', ' + p.pos + ')';
 const get = id => state.players.find(p=>p.id===id);
 // Public community averages and the current viewer's private Eye Test are distinct.
 function eyeDisplay(id) { return window.RinkEye?.display(id) ?? null; }
-function eyeCell(id,compact=false) {
- const entry = eyeDisplay(id);
- if (!entry || entry.value === null) return '—';
+// A score out of 100 is NOT itself a percentile rank. Rank each measure
+// against all same-season skaters with that measure, within F/D cohorts.
+// Use the midrank for ties, including one-player cohorts (50th percentile).
+function percentileRanks(){
+ const pools={F:{advanced:[],eye:[]},D:{advanced:[],eye:[]}};
+ for(const p of state.players){
+  const group=position(p),id=String(p.id);
+  const advanced=RinkStats.anchor?.(p)?.score;
+  const eye=eyeDisplay(p.id)?.value;
+  if(Number.isFinite(advanced))pools[group].advanced.push({id,value:advanced});
+  if(Number.isFinite(eye))pools[group].eye.push({id,value:eye});
+ }
+ const ranks={advanced:new Map(),eye:new Map()};
+ for(const group of ['F','D'])for(const metric of ['advanced','eye']){
+  const pool=pools[group][metric].sort((a,b)=>a.value-b.value||a.id.localeCompare(b.id));
+  for(let first=0;first<pool.length;){
+   let after=first+1;
+   while(after<pool.length&&pool[after].value===pool[first].value)after++;
+   const percentile=Math.round(100*(first+(after-first)/2)/pool.length);
+   for(let i=first;i<after;i++)ranks[metric].set(pool[i].id,percentile);
+   first=after;
+  }
+ }
+ return ranks;
+}
+function ordinal(n){return n+(n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th');}
+window.RinkPercentiles={get(p,metric){return percentileRanks()[metric]?.get(String(p?.id))??null;},ordinal};
+function eyeCell(id,compact=false,ranks=percentileRanks()) {
+ const entry=eyeDisplay(id);
+ const rank=ranks.eye.get(String(id));
+ if(!entry || !Number.isFinite(entry.value) || rank===undefined)return '—';
  const status=entry.isPrivate?'Private preview · includes your saved fan grade'
    :entry.community!==null?'Fan-informed · '+entry.reviewers+' actual reviews'
    :'Statistical estimate · no published fan reviews';
  const short=entry.isPrivate?'Your preview':entry.community!==null?'Fans ('+entry.reviewers+')':'Stat estimate';
  const small=compact?short:status;
- const main='<strong>'+entry.value+'/100</strong><small title="'+safe(status)+'" aria-label="'+safe(status)+'">'+safe(small)+'</small>'
+ return '<strong title="Eye Test percentile in same-season '+(position(get(id)||{})==='D'?'defensemen':'forwards')+' · original score '+entry.value+'/100" aria-label="'+ordinal(rank)+' percentile, original Eye Test score '+entry.value+' out of 100">'+ordinal(rank)+'</strong>'
+   +'<small title="'+safe(status)+'">'+safe(small)+'</small>'
    +(entry.provisional?'<small title="Provisional: limited five-on-five games and minutes">Provisional</small>':'');
- return main;
 }
-function advancedCell(p){
- const qualified=RinkStats.score(p);
- if(qualified!==null)return String(qualified)+(RinkStats.label(p)?'<small>'+safe(RinkStats.label(p))+'</small>':'');
- const provisional=typeof RinkStats.anchor==='function'?RinkStats.anchor(p):null;
- return provisional?String(provisional.score)+'<small>Provisional · small sample</small>':'—';
+function advancedCell(p,ranks=percentileRanks()){
+ const reference=RinkStats.anchor?.(p);
+ const rank=ranks.advanced.get(String(p.id));
+ if(!reference||rank===undefined)return '—';
+ const provisional=reference.provisional;
+ return '<strong title="Advanced percentile among same-season '+(position(p)==='D'?'defensemen':'forwards')+' · original score '+reference.score+'/100" aria-label="'+ordinal(rank)+' percentile, original Advanced Stats Score '+reference.score+' out of 100">'+ordinal(rank)+'</strong>'
+   +(provisional?'<small>Provisional · small sample</small>'
+     :RinkStats.label(p)?'<small>'+safe(RinkStats.label(p))+'</small>':'');
 }
-// Signed score gap: positive means the Eye Test ranks the player higher.
- // Compare against the same advanced/provisional reference shown in the table.
-function scoreDifference(p){
- const reference=typeof RinkStats.anchor==='function'?RinkStats.anchor(p):null;
- const eye=eyeDisplay(p.id);
- if(!reference||!Number.isFinite(reference.score)||!eye||!Number.isFinite(eye.value))return null;
- return eye.value-reference.score;
+// Difference is between displayed percentile ranks, NOT the original /100 scores.
+// Positive means a higher Eye Test position than Advanced within positional peers.
+function scoreDifference(p,ranks=percentileRanks()){
+ const a=ranks.advanced.get(String(p.id)),e=ranks.eye.get(String(p.id));
+ return a===undefined||e===undefined?null:e-a;
 }
-function differenceCell(p){
- const difference=scoreDifference(p);
- if(difference===null)return '<span class="score-diff is-unavailable" title="Both scores are required">—</span>';
+function differenceCell(p,ranks=percentileRanks()){
+ const difference=scoreDifference(p,ranks);
+ if(difference===null)return '<span class="score-diff is-unavailable" title="Both percentile rankings are required">—</span>';
  const direction=difference>0?'higher':difference<0?'lower':'equal';
  const signed=difference>0?'+'+difference:String(difference);
- const hint=difference===0?'The scores are equal':Math.abs(difference)+' points '+direction+' on Eye Test';
+ const hint=difference===0?'Equal Eye Test and Advanced percentile ranks'
+   :Math.abs(difference)+' percentile points '+direction+' on Eye Test';
  return '<span class="score-diff is-'+direction+'" title="'+safe(hint)+'">'+signed+'</span>'
    +(RinkStats.anchor(p)?.provisional?'<small>Provisional reference</small>':'');
 }
@@ -122,11 +152,11 @@ async function load(){
   if(window.RinkEye) void RinkEye.reload(season);
  }catch(err){if(token!==state.token)return;status('MoneyPuck statistics are currently unavailable for this season. No substitute or estimated data is shown. '+err.message,true);$('rows').innerHTML='<tr><td colspan="13">No verified MoneyPuck data available.</td></tr>';$('results').textContent='0 players';updatePagination(0);}
 }
-function filtered(){
+function filtered(ranks=percentileRanks()){
  const q=$('search').value.trim().toLowerCase(),t=$('team').value,pos=$('position').value,sort=$('sort').value;
  const sortValue=p=>sort==='eye'?(eyeDisplay(p.id)?.value??null)
    :sort==='advanced'?(RinkStats.anchor?.(p)?.score??null)
-   :sort==='diffPositive'||sort==='diffNegative'||sort==='diffClosest'?scoreDifference(p):p[sort];
+   :sort==='diffPositive'||sort==='diffNegative'||sort==='diffClosest'?scoreDifference(p,ranks):p[sort];
  const compare=(a,b)=>{
    if(sort==='name')return a.name.localeCompare(b.name);
    const x=sortValue(a),y=sortValue(b);
@@ -160,21 +190,24 @@ function changePage(direction){
  document.querySelector('#players .table-wrap')?.scrollIntoView({behavior:'auto',block:'start'});
 }
 function render(){
- const allRows=filtered();
+ const ranks=percentileRanks();
+ const allRows=filtered(ranks);
  updatePagination(allRows.length);
  $('results').textContent=allRows.length+' matching players · '+pageSize()+' per page';
  const rows=allRows.slice((state.page-1)*pageSize(),state.page*pageSize());
- $('rows').innerHTML=rows.length?rows.map(p=>'<tr><td><button type="button" class="player-name" data-open="'+safe(p.id)+'">'+safe(p.name)+'</button><small>'+safe(p.team)+' · '+safe(p.pos)+'</small></td>'+[['gp',0],['g',0],['a',0],['p',0],['p60',2],['xgfPct',1],['cfPct',1],['ixG60',2]].map(([k,d])=>'<td>'+show(p[k],d)+'</td>').join('')+'<td class="advanced-score-cell" title="'+safe(RinkStats.label(p)??RinkStats.reason(p)??'Score unavailable')+'">'+advancedCell(p)+'</td><td class="eye-table">'+eyeCell(p.id,true)
-  +'<button type="button" class="mini eye-rate-link" data-eye-rate="'+safe(p.id)+'" aria-label="'+(window.RinkEye?.hasOwn(p.id)?'Update':'Rate')+' Eye Test for '+safe(p.name)+'">'+(window.RinkEye?.hasOwn(p.id)?'Edit rating':'Rate')+'</button></td><td class="score-difference-cell">'+differenceCell(p)+'</td><td><button type="button" class="mini" data-compare="'+safe(p.id)+'" aria-label="Compare '+safe(p.name)+'">'+(state.selected.includes(p.id)?'✓ Added':'+ Add')+'</button></td></tr>').join(''):'<tr><td colspan="13">No matching players found.</td></tr>';
+ $('rows').innerHTML=rows.length?rows.map(p=>'<tr><td><button type="button" class="player-name" data-open="'+safe(p.id)+'">'+safe(p.name)+'</button><small>'+safe(p.team)+' · '+safe(p.pos)+'</small></td>'+[['gp',0],['g',0],['a',0],['p',0],['p60',2],['xgfPct',1],['cfPct',1],['ixG60',2]].map(([k,d])=>'<td>'+show(p[k],d)+'</td>').join('')+'<td class="advanced-score-cell" title="'+safe(RinkStats.label(p)??RinkStats.reason(p)??'Score unavailable')+'">'+advancedCell(p,ranks)+'</td><td class="eye-table">'+eyeCell(p.id,true,ranks)
+  +'<button type="button" class="mini eye-rate-link" data-eye-rate="'+safe(p.id)+'" aria-label="'+(window.RinkEye?.hasOwn(p.id)?'Update':'Rate')+' Eye Test for '+safe(p.name)+'">'+(window.RinkEye?.hasOwn(p.id)?'Edit rating':'Rate')+'</button></td><td class="score-difference-cell">'+differenceCell(p,ranks)+'</td><td><button type="button" class="mini" data-compare="'+safe(p.id)+'" aria-label="Compare '+safe(p.name)+'">'+(state.selected.includes(p.id)?'✓ Added':'+ Add')+'</button></td></tr>').join(''):'<tr><td colspan="13">No matching players found.</td></tr>';
 }
 function renderCompare(){
+ const ranks=percentileRanks();
  if(!state.selected.length){$('comparison').textContent='Select up to two players from the table above.';return}
  const p=state.selected.map(get).filter(Boolean);
- $('comparison').innerHTML='<p class="season-detail-notice"><strong>'+seasonLabel()+' season only.</strong> These are not career numbers.</p><div class="comparison-head">'+p.map(x=>'<div><strong>'+safe(x.name)+'</strong><small>'+safe(x.team)+' · '+safe(x.pos)+'</small><button type="button" class="mini" data-remove="'+safe(x.id)+'">Remove</button></div>').join('')+'</div><div class="table-wrap"><table><thead><tr><th>Statistic</th>'+p.map(x=>'<th>'+safe(x.name)+'</th>').join('')+'</tr></thead><tbody>'+fields.map(([k,name,d])=>'<tr><th>'+name+'</th>'+p.map(x=>'<td>'+show(x[k],d)+'</td>').join('')+'</tr>').join('')+'<tr><th>Advanced Stats Score (or provisional small-sample reference) /100</th>'+p.map(x=>'<td>'+advancedCell(x)+'</td>').join('')+'</tr>'+'<tr><th>Eye Test score · estimate plus eligible fan feedback</th>'+p.map(x=>'<td>'+eyeCell(x.id)+'</td>').join('')+'</tr>'
-  +'<tr><th>Score difference (Eye Test − Advanced)</th>'+p.map(x=>'<td class="score-difference-cell">'+differenceCell(x)+'</td>').join('')+'</tr>'+'</tbody></table></div>';
+ $('comparison').innerHTML='<p class="season-detail-notice"><strong>'+seasonLabel()+' season only.</strong> These are not career numbers.</p><div class="comparison-head">'+p.map(x=>'<div><strong>'+safe(x.name)+'</strong><small>'+safe(x.team)+' · '+safe(x.pos)+'</small><button type="button" class="mini" data-remove="'+safe(x.id)+'">Remove</button></div>').join('')+'</div><div class="table-wrap"><table><thead><tr><th>Statistic</th>'+p.map(x=>'<th>'+safe(x.name)+'</th>').join('')+'</tr></thead><tbody>'+fields.map(([k,name,d])=>'<tr><th>'+name+'</th>'+p.map(x=>'<td>'+show(x[k],d)+'</td>').join('')+'</tr>').join('')+'<tr><th>Advanced Stats Score percentile (same-position, same-season; provisional labeled)</th>'+p.map(x=>'<td>'+advancedCell(x,ranks)+'</td>').join('')+'</tr>'+'<tr><th>Eye Test percentile · estimate plus eligible fan feedback</th>'+p.map(x=>'<td>'+eyeCell(x.id,false,ranks)+'</td>').join('')+'</tr>'
+  +'<tr><th>Percentile difference (Eye Test − Advanced)</th>'+p.map(x=>'<td class="score-difference-cell">'+differenceCell(x,ranks)+'</td>').join('')+'</tr>'+'</tbody></table></div>';
 }
 function detail(id){
  const p=get(id);if(!p)return;
+ const ranks=percentileRanks(),advanced=ranks.advanced.get(String(p.id));
  const eye=window.RinkEye?RinkEye.panel(p):'';
  // Put the rating controls first instead of hiding them beneath the long stat breakdown.
  $('detail').innerHTML='<div class="eyebrow">PLAYER PROFILE · '+safe(p.team)+'</div><h2 id="dialogTitle">'+safe(p.name)+'</h2>'
@@ -183,6 +216,7 @@ function detail(id){
   +eye
   +'<details class="player-stat-details"><summary>See MoneyPuck statistics and Advanced Stats Score</summary>'
   +'<div class="detail-grid">'+fields.map(([k,name,d])=>'<div><span>'+name+'</span><strong>'+show(p[k],d)+'</strong></div>').join('')+'</div>'
+  +(advanced!==undefined?'<p class="source-note"><strong>Advanced percentile: '+ordinal(advanced)+'</strong> among same-season '+(position(p)==='D'?'defensemen':'forwards')+'. The original composite score and metric breakdown follow.</p>':'')
   +RinkStats.panel(p)
   +showMetricSources(p)
   +'<p class="source-note">All-situations counting totals and 5-on-5 ice time come from MoneyPuck. Matching NST percentages, when supplied, are averaged equally with MoneyPuck. Individual xG/60 still comes only from MoneyPuck. Statistics are not scouting opinions.</p>'

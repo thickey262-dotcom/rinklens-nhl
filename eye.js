@@ -175,6 +175,12 @@ const RinkEye = (() => {
     const id = String(player.id), r = published.get(id), mine = own.get(id);
     const group = ratingGroup(player), traits = ratingTraits(player);
     const s=score(id),personal=personalScore(id),merged=display(id);
+    // The public-facing ranking is a positional percentile. Keep the /100
+    // composite only as its clearly labeled underlying calculation.
+    const rank=typeof window!=='undefined'&&window.RinkPercentiles?.get
+      ?window.RinkPercentiles.get(player,'eye'):null;
+    const percentile=Number.isInteger(rank)&&window.RinkPercentiles?.ordinal
+      ?window.RinkPercentiles.ordinal(rank)+' percentile':null;
     const heading='<div class="eyebrow">SEASON EYE TEST SCORE</div>'
       +'<h3>Eye Test: '+(group==='D'?'Defenseman':'Forward')+'</h3>';
     const sources=merged.modelEntries
@@ -184,9 +190,10 @@ const RinkEye = (() => {
       : (merged.publicFanEntries?merged.publicFanEntries+' actual fan reviews':'No reliable statistical estimate available');
     const result='<div class="eye-result">'
       +(merged.value!==null
-        ? '<p class="eye-unified-score"><strong class="eye-score">'+merged.value+'/100</strong> '
+        ? '<p class="eye-unified-score"><strong class="eye-score">'+(percentile??merged.value+'/100')+'</strong> '
           +'<span class="'+(merged.isPrivate?'eye-private-label':'eye-public-label')+'">'
           +merged.label+'</span></p>'
+          +(percentile?'<p class="source-note">Eye Test percentile among same-season '+(group==='D'?'defensemen':'forwards')+'. Original combined model/fan score: '+merged.value+'/100.</p>':'')
         : '<p><strong>Eye Test ranking unavailable:</strong> insufficient statistics and no qualifying fan feedback.</p>')
       +'<p class="eye-source-summary"><strong>Score source:</strong> '+sources+'.</p>'
       +(personal!==null?'<p class="eye-private-note">Your own fan grade is saved and visible only to you; '

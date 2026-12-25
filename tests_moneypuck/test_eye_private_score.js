@@ -66,9 +66,11 @@ const eye=vm.runInNewContext(eyeSource+'\nRinkEye;',context);
   assert.match(eye.panel(player),/Fan average pending/);
 
   // Exercise the table's private/public labeling helper using the same module.
-  const moneyView=new Function('window','safe',moneySource.slice(
+  const moneyView=new Function('window','safe','state','get','position','RinkStats',moneySource.slice(
     moneySource.indexOf('function eyeDisplay('),moneySource.indexOf('function status('))+
-    '\nreturn {eyeCell,eyeDisplay};')(context.window,String);
+    '\nreturn {eyeCell,eyeDisplay};')(context.window,String,state,
+      id=>id===player.id?player:null,p=>p.pos==='D'?'D':'F',{anchor:()=>null});
+  assert.match(moneyView.eyeCell(player.id),/50th/);
   assert.match(moneyView.eyeCell(player.id),/70\/100/);
   assert.match(moneyView.eyeCell(player.id),/Private preview · includes your saved fan grade/);
 

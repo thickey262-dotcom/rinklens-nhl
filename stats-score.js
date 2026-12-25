@@ -134,16 +134,21 @@ const RinkStats = (() => {
   const reason=p=>p?missingReasons.get(String(p.id))??null:null;
   function panel(p){
     const data=forPlayer(p);
+    const rank=typeof window!=='undefined'&&window.RinkPercentiles?.get
+      ?window.RinkPercentiles.get(p,'advanced'):null;
+    const percentile=Number.isInteger(rank)&&window.RinkPercentiles?.ordinal
+      ?window.RinkPercentiles.ordinal(rank)+' percentile':null;
     const caveat='<p class="source-note">This is a RinkLens statistical calculation from MoneyPuck 5-on-5 data, with optional 50/50 averages from a verified Natural Stat Trick import for matching percentage metrics. It is <strong>not</strong> an official source rating, an Eye Test or an all-around talent projection. Shot-attempt metrics overlap, and on-ice results depend on teammates, opponents and usage.</p>';
     if(!data){
       const low=provisional(p);
       return '<section class="stat-score-panel"><div class="eyebrow">FIVE-ON-FIVE · MONEYPUCK</div><h3>Qualified Advanced Stats Score: —</h3>'
-        +(low?'<p><strong>Provisional 5-on-5 reference: '+low.score+'/100</strong> · '+low.fiveGp+' five-on-five games, '+low.fiveToiMinutes.toFixed(1)+' minutes. Does not meet the normal '+minimumGames+'-game, '+minimumMinutes+'-minute requirement. Used only as a clearly labeled reference for the automated Eye Test ranking.</p>':'')
+        +(low?'<p><strong>Provisional 5-on-5 reference: '+(percentile??low.score+'/100')+'</strong> · '+(percentile?'original score '+low.score+'/100 · ':'')+low.fiveGp+' five-on-five games, '+low.fiveToiMinutes.toFixed(1)+' minutes. Does not meet the normal '+minimumGames+'-game, '+minimumMinutes+'-minute requirement. Used only as a clearly labeled reference for the automated Eye Test ranking.</p>':'')
         +'<p>'+String(reason(p)||'Not enough data for a reliable score')+'. A provisional rating is less reliable than a qualified score.</p>'+caveat+'</section>';
     }
     const rows=data.breakdown.map(m=>'<tr><th>'+m.label+'</th><td>'+m.value.toFixed(m.digits)+'</td><td>'+Math.round(m.percentile)+'th</td><td>'+m.weight+'%</td></tr>').join('');
     return '<section class="stat-score-panel"><div class="eyebrow">RINKLENS SCORE · SOURCE-AWARE 5-ON-5 DATA</div>'
-      +'<h3>Advanced Stats Score <strong class="composite-score">'+data.score+'/100</strong></h3>'
+      +'<h3>Advanced Stats Score <strong class="composite-score">'+(percentile??data.score+'/100')+'</strong></h3>'
+      +(percentile?'<p>Percentile among same-season '+(data.group==='D'?'defensemen':'forwards')+'. Original composite: '+data.score+'/100. Percentiles describe relative rank, not a change to the underlying formula.</p>':'')
       +'<p><span class="sample-label">'+data.reliabilityLabel+'</span> · '+data.fiveGp+' games, '+data.fiveToiMinutes.toFixed(1)+' minutes at five-on-five.</p>'
       +'<p>Compared with qualified '+(data.group==='D'?'defensemen':'forwards')+' from this season only. Total five-on-five ice time makes up <strong>10%</strong> of this score, rewarding minutes played alongside five advanced metrics. Games played still contributes to the separate eligibility and sample-reliability checks, but is no longer a weighted scoring component.</p>'
       +'<details><summary>View the score breakdown and position weights</summary>'
